@@ -102,7 +102,7 @@ export default class PressableConnect extends Component {
     try {
       await LocalRenderer.ipcAsync('pressable-connect-transfer', this.props.site.id, direction, this.state.includeFiles, this.state.includeDatabase);
       this.setState({busy: false});
-    } catch (error) { this.fail(error); }
+    } catch (error) { this.setState({status: `${direction === 'pull' ? 'Pull' : 'Push'} did not finish.`}); this.fail(error); }
   };
 
   render() {

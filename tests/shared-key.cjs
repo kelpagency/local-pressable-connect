@@ -53,6 +53,7 @@ async function run() {
       if (name === 'fs-extra') return {readdir: async () => [], readFile: async () => keyContents};
       if (name === 'ssh2') return {...ssh2, Client};
       if (name === 'https') return https;
+      if (name === './databaseCompatibility') return require('../lib/databaseCompatibility');
       return require(name);
     },
   });

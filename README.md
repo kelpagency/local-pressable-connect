@@ -65,6 +65,7 @@ npm run typecheck
 npm run build
 npm run check
 node tests/shared-key.cjs
+node tests/database-compatibility.cjs
 ```
 
 For a local macOS development install, link this checkout into LocalWP's add-ons directory:
@@ -93,6 +94,8 @@ Enable the add-on in LocalWP and restart LocalWP. Use `npm run watch` to rebuild
 ## Transfer behavior
 
 - Files transfer only `wp-content`; WordPress core and `wp-config.php` are not overwritten.
+- Pulls adapt unsupported generic MariaDB UCA 14 case/accent-insensitive collations to a supported Unicode collation before importing into Local. This may change text sorting or comparison behavior; stored content is left unchanged.
+- A failed database import can leave a partial local database. Correct the error and repeat a database-only pull before using the local copy.
 - Database transfers run serialized-safe `wp search-replace` through WP-CLI and skip the `guid` column.
 - Shared SSH key paths, optional passphrases, API credentials, and site mappings use LocalWP's encrypted user-data storage.
 - Transfer archives, SQL exports, and extraction logs are removed locally and from Pressable after success or failure. Stale transfer files are also cleared when the add-on opens and before the next transfer.

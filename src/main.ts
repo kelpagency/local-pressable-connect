@@ -8,6 +8,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { Client as SSHClient, utils as sshUtils } from 'ssh2';
 import SftpClient from 'ssh2-sftp-client';
+import { prepareLocalDatabase } from './databaseCompatibility';
 
 const execFileAsync = promisify(execFile);
 const SETTINGS_KEY = 'pressable-connect';
@@ -336,7 +337,17 @@ export default function (): void {
 					progress(siteId, 'Installing wp-content locally…'); await execFileAsync('tar', ['-xzf', archive, '-C', publicPath]);
 				}
 				if (includeDatabase) {
-					progress(siteId, 'Importing local database…'); await importSQLFile(site, database);
+					progress(siteId, 'Checking local database compatibility…');
+					const supported = await wpCli.run(site, ['db', 'query', 'SHOW COLLATION', '--skip-column-names'], {skipPlugins: true, skipThemes: true});
+					if (!supported?.trim()) throw new Error('Could not read the local database collations. The database import was not started.');
+					const compatibleDatabase = path.join(temp, `${stamp}-compatible.sql`);
+					const converted = await prepareLocalDatabase(database, compatibleDatabase, supported);
+					if (converted) logger.info(`Converted ${converted} MariaDB collation declarations for Local compatibility.`);
+					progress(siteId, 'Importing local database…');
+					try { await importSQLFile(site, compatibleDatabase); }
+					catch (error) {
+						throw new Error(`Database import did not finish. The local database may be incomplete${includeFiles ? ', although wp-content files were installed' : ''}. Site URL replacement was not run. Fix the import error and pull the database again. ${error instanceof Error ? error.message : String(error)}`);
+					}
 					await wpCli.run(site, ['search-replace', remoteDomain, site.domain, '--all-tables', '--skip-columns=guid']);
 				}
 				await sshExec(mapping, `rm -f ${quote(`/tmp/${stamp}.tar.gz`)} ${quote(`/tmp/${stamp}.sql`)}`, authentication);
