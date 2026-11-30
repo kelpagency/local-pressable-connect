@@ -66,6 +66,7 @@ npm run build
 npm run check
 node tests/shared-key.cjs
 node tests/database-compatibility.cjs
+node tests/local-database-pull.cjs
 ```
 
 For a local macOS development install, link this checkout into LocalWP's add-ons directory:

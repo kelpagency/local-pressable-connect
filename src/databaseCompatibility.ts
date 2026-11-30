@@ -1,5 +1,4 @@
 import { createReadStream, createWriteStream } from 'fs';
-import { createInterface } from 'readline';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 
@@ -81,11 +80,25 @@ export function createCollationNormalizer (replacements: Record<string, string>)
 
 export async function prepareLocalDatabase (source: string, destination: string, supported: string): Promise<number> {
 	const normalizer = createCollationNormalizer(collationReplacements(supported));
-	const input = createReadStream(source);
-	const lines = createInterface({ input, crlfDelay: Infinity });
+	// A SQL dump can contain raw BINARY/BLOB bytes. Latin-1 gives each byte a
+	// reversible code point; UTF-8 decoding would replace invalid bytes and can
+	// turn distinct binary primary keys into duplicates. Preserve line endings too.
+	const input = createReadStream(source, {encoding: 'latin1'});
 	async function* converted () {
-		try { for await (const line of lines) yield normalizer.line(line + '\n'); }
-		finally { lines.close(); input.destroy(); }
+		let pending = '';
+		try {
+			for await (const chunk of input) {
+				pending += chunk;
+				let start = 0;
+				let end: number;
+				while ((end = pending.indexOf('\n', start)) !== -1) {
+					yield Buffer.from(normalizer.line(pending.slice(start, end + 1)), 'latin1');
+					start = end + 1;
+				}
+				pending = pending.slice(start);
+			}
+			if (pending) yield Buffer.from(normalizer.line(pending), 'latin1');
+		} finally { input.destroy(); }
 	}
 	await pipeline(Readable.from(converted()), createWriteStream(destination));
 	return normalizer.changed;

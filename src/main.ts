@@ -323,7 +323,7 @@ export default function (): void {
 					commands.push(`tar -czf ${quote(`/tmp/${stamp}.tar.gz`)} wp-content`);
 				}
 				if (includeDatabase) {
-					commands.push(`wp db export ${quote(`/tmp/${stamp}.sql`)} --add-drop-table`);
+					commands.push(`wp db export ${quote(`/tmp/${stamp}.sql`)} --add-drop-table --hex-blob`);
 				}
 				await sshExec(mapping, commands.join(' && '), authentication);
 				if (includeFiles) {
@@ -338,7 +338,7 @@ export default function (): void {
 				}
 				if (includeDatabase) {
 					progress(siteId, 'Checking local database compatibility…');
-					const supported = await wpCli.run(site, ['db', 'query', 'SHOW COLLATION', '--skip-column-names'], {skipPlugins: true, skipThemes: true});
+					const supported = await siteDatabase.runQuery(site, 'SHOW COLLATION');
 					if (!supported?.trim()) throw new Error('Could not read the local database collations. The database import was not started.');
 					const compatibleDatabase = path.join(temp, `${stamp}-compatible.sql`);
 					const converted = await prepareLocalDatabase(database, compatibleDatabase, supported);
