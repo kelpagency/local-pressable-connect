@@ -1,19 +1,23 @@
-Pressable Connect for LocalWP 0.1.11
-
 A free, MIT-licensed add-on for [Local (LocalWP)](https://localwp.com/) 10+ for pushing and pulling WordPress sites between LocalWP and [Pressable](https://pressable.com/).
 
-Download local-pressable-connect-0.1.11.tgz under Assets. In LocalWP, choose Add-ons → Installed → Install from disk, select the .tgz without extracting it, enable the add-on, and restart LocalWP if prompted. Open your site’s Tools → Pressable Connect. The source ZIP/TAR downloads are for developers and are not installable add-ons.
+## What's new in 0.1.12
 
-Features
-- Transfer wp-content files, the database, or both.
-- Map each LocalWP site to a Pressable site.
-- Store credentials and mappings in LocalWP’s encrypted user-data storage.
-- Replace domains using WordPress-aware WP-CLI search-replace.
-- Show clearer SSH/SFTP login errors and clear stale passwords when changing destinations or users.
-- List Pressable sites alphabetically.
+- **Shared SSH key setup:** configure one private key for all LocalWP sites, including keys protected by a passphrase. The private key file stays on your computer; its path and optional passphrase are saved in LocalWP's encrypted storage.
+- **Automatic site connections:** select a Pressable site and the add-on checks its SSH usernames with your shared key, then saves the working connection automatically.
+- **Reconnect after key changes:** use **Reconnect selected site** to verify a site's connection after replacing your key. Failed discovery preserves the previous saved pairing, and network errors stop discovery.
+- **Simpler account setup:** saved API credentials and SSH key settings stay collapsed. Existing per-site username/password connections continue to work.
+- **Release and documentation improvements:** repaired clean dependency installation and updated the README with a screenshot, setup instructions, and official product links.
 
-Requirements: LocalWP 10+, a Pressable API application with Sites Read and FTP Read scopes, and the selected site’s SSH/SFTP username and password.
+## Install or update
 
-This early 0.1 release has been checked on macOS. Windows and Linux are unverified. Transfers can overwrite the selected destination data. Back up first and test with staging; databases are replaced rather than merged, and transfers do not use incremental MagicSync. WordPress core and wp-config.php are not transferred.
+Download **local-pressable-connect-0.1.12.tgz** under **Assets**. In LocalWP, choose **Add-ons → Installed → Install from disk**, select the archive without extracting it, enable the add-on, and restart LocalWP if prompted. Open your site's **Tools → Pressable Connect**. The automatically generated source ZIP/TAR downloads are for developers and are not installable add-ons.
+
+For shared key setup, register your public key in **MyPressable → Settings → SSH Keys**, then save the matching private key's local path and optional passphrase in the add-on's **Shared SSH key** section. Select a Pressable site to connect it. Newly registered keys may take time to become available; previously linked sites may need reconnecting after a key change.
+
+**Requirements:** LocalWP 10+, a Pressable API application with **Sites Read** and **FTP Read** scopes, and a registered SSH key or existing per-site SSH/SFTP credentials.
+
+This early 0.1 release has been checked on macOS. Windows and Linux are unverified. Transfers can overwrite the selected destination data. Back up first and test with staging; databases are replaced rather than merged, and transfers do not use incremental MagicSync. Only wp-content files are transferred; WordPress core and wp-config.php are excluded.
 
 Independent software by Kelp Agency; not affiliated with Pressable, WP Engine, or LocalWP.
+
+[Full changelog](https://github.com/kelpagency/local-pressable-connect/compare/v0.1.11...v0.1.12)

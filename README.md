@@ -76,6 +76,14 @@ ln -s "$PWD" "$HOME/Library/Application Support/Local/addons/local-pressable-con
 
 Enable the add-on in LocalWP and restart LocalWP. Use `npm run watch` to rebuild source changes during development. To make an installable archive, run `npm pack` after installing dependencies; its prepare step builds the source. The archive is named from the package name and version in `package.json`. Do not commit `node_modules/` or `.tgz` archives; the package bundles its required runtime dependencies when packed.
 
+## Changes in 0.1.12
+
+- Configure one shared SSH private key for all LocalWP sites, with optional passphrase support.
+- Automatically find and save the Pressable SSH username that works with your key when selecting a site.
+- Reconnect a selected site after replacing the shared key; existing password connections continue to work.
+- Keep saved API and key settings collapsed for a simpler setup panel.
+- Include updated installation documentation and release packaging fixes.
+
 ## Changes in 0.1.11
 
 - SSH/SFTP authentication failures explain which credentials to use, and IPC errors omit the internal wrapper.
