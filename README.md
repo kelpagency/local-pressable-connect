@@ -21,7 +21,7 @@ Map your LocalWP site to a Pressable site, save its SSH/SFTP connection, and cho
 
 - LocalWP 10 or newer
 - A Pressable API application with **Sites Read** and **FTP Read** scopes
-- The SSH/SFTP password for a user on the selected Pressable site
+- An SSH private key whose public key is registered in your Pressable account (existing per-site password connections also work)
 - A LocalWP WordPress site that LocalWP can start (database transfers start a stopped site automatically)
 
 Create API credentials in MyPressable under **User Settings → API Applications**. Find SSH/SFTP users and credentials under the Pressable site's **Collaborators** tab.
@@ -40,7 +40,18 @@ Create API credentials in MyPressable under **User Settings → API Applications
 3. Enable **Pressable Connect** and restart LocalWP if prompted.
 4. Open a LocalWP site and choose **Tools → Pressable Connect**.
 
-Connect the Pressable API, choose a Pressable site and SSH/SFTP user, enter that user's password, and save the mapping. Then select files, database, or both and choose **Pull from Pressable** or **Push to Pressable**. Each transfer asks for confirmation.
+Connect the Pressable API once, then configure a shared SSH key:
+
+1. Add your public key in **MyPressable → Settings → SSH Keys**. If you do not have a key yet, follow [Pressable’s SSH key setup instructions](https://pressable.com/knowledgebase/connect-to-ssh-on-pressable/).
+2. In the add-on’s **Shared SSH key** section, enter the matching **private** key’s local file path (for example, `~/.ssh/id_ed25519`) and its passphrase if needed. Choose **Save shared key**. The private key file stays on your computer; its path and optional passphrase are saved in Local’s encrypted storage.
+3. For each Local site, choose its Pressable counterpart. The add-on checks the available SSH usernames with the shared key and automatically saves the working connection. No per-site password or separate save step is needed.
+4. Choose files, database, or both, then **Pull from Pressable** or **Push to Pressable**. Each transfer asks for confirmation.
+
+API credentials and the SSH key configuration are shared across all Local sites. The account setup section appears on each site for convenience, with saved API credentials and key settings collapsed. After replacing a key, use **Reconnect selected site** to verify the selected site’s username. Other previously linked sites may also need reconnecting if Pressable assigns the new key different usernames.
+
+Pressable’s documented FTP user response does not identify the associated key. The add-on tries each listed username until the selected key authenticates, using a harmless `true` command. Network errors stop discovery; a failed discovery leaves the previously saved pairing intact. Newly added keys may take time to become available.
+
+Existing saved password connections continue to work. Without a shared key configured, the original per-site username/password setup remains available. Selecting a site after configuring a shared key switches that Local site to key authentication.
 
 The add-on is configured in a site's Tools panel. Its Installed Add-ons card has no marketplace detail link because this independently distributed add-on has no LocalWP marketplace listing.
 
@@ -53,6 +64,7 @@ npm ci --legacy-peer-deps
 npm run typecheck
 npm run build
 npm run check
+node tests/shared-key.cjs
 ```
 
 For a local macOS development install, link this checkout into LocalWP's add-ons directory:
@@ -74,7 +86,7 @@ Enable the add-on in LocalWP and restart LocalWP. Use `npm run watch` to rebuild
 
 - Files transfer only `wp-content`; WordPress core and `wp-config.php` are not overwritten.
 - Database transfers run serialized-safe `wp search-replace` through WP-CLI and skip the `guid` column.
-- Credentials and site mappings use LocalWP's encrypted user-data storage.
+- Shared SSH key paths, optional passphrases, API credentials, and site mappings use LocalWP's encrypted user-data storage.
 - Transfer archives, SQL exports, and extraction logs are removed locally and from Pressable after success or failure. Stale transfer files are also cleared when the add-on opens and before the next transfer.
 - Version 0.1 transfers the full `wp-content` directory; it does not implement incremental MagicSync.
 

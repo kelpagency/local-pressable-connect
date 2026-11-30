@@ -6,7 +6,7 @@ import * as fs from 'fs-extra';
 import * as https from 'https';
 import * as os from 'os';
 import * as path from 'path';
-import { Client as SSHClient } from 'ssh2';
+import { Client as SSHClient, utils as sshUtils } from 'ssh2';
 import SftpClient from 'ssh2-sftp-client';
 
 const execFileAsync = promisify(execFile);
@@ -41,8 +41,9 @@ const PRESSABLE_FILE_EXCLUDES = [
 ];
 
 type Credentials = {clientId: string; clientSecret: string};
-type Mapping = {remoteSiteId: number; remoteUrl: string; sshUsername: string; sshPassword: string};
-type Settings = {credentials?: Credentials; mappings?: Record<string, Mapping>};
+type Mapping = {remoteSiteId: number; remoteUrl: string; sshUsername: string; sshPassword?: string; authMode?: 'key'|'password'};
+type SshKey = {path: string; passphrase?: string};
+type Settings = {sshKey?: SshKey; credentials?: Credentials; mappings?: Record<string, Mapping>};
 type ApiResponse = {access_token?: string; data?: unknown; errors?: string[]; message?: string};
 
 function requestJson (urlString: string, options: https.RequestOptions, body?: string): Promise<ApiResponse> {
@@ -85,7 +86,7 @@ async function api (credentials: Credentials, endpoint: string): Promise<ApiResp
 	return requestJson(`${API_ROOT}${endpoint}`, { method: 'GET', headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } });
 }
 
-function sshExec (mapping: Mapping, command: string): Promise<string> {
+function sshExec (mapping: Mapping, command: string, authentication = {password: mapping.sshPassword} as Record<string, unknown>): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const client = new SSHClient();
 		let output = '';
@@ -99,7 +100,7 @@ function sshExec (mapping: Mapping, command: string): Promise<string> {
 				client.end();
 				code === 0 ? resolve(output) : reject(new Error(output || `Remote command failed with exit code ${code}.`));
 			});
-		})).on('error', reject).connect({ host: 'ssh.pressable.com', port: 22, username: mapping.sshUsername, password: mapping.sshPassword, readyTimeout: 30000 });
+		})).on('error', reject).connect({ host: 'ssh.pressable.com', port: 22, username: mapping.sshUsername, ...authentication, readyTimeout: 30000 });
 	});
 }
 
@@ -159,6 +160,17 @@ export default function (): void {
 	const logger = localLogger.child({ thread: 'main', addon: 'pressable-connect' });
 	const load = (): Settings => LocalMain.UserData.get({ name: SETTINGS_KEY, defaults: { mappings: {} }, persistDefaults: true, persistDefaultsEncrypted: true });
 	const save = (settings: Settings) => LocalMain.UserData.set({ name: SETTINGS_KEY, data: settings, encrypted: true });
+	const keyAuthentication = async (key: SshKey) => {
+		const privateKey = await fs.readFile(expandHomePath(key.path));
+		const parsed = sshUtils.parseKey(privateKey, key.passphrase);
+		if (parsed instanceof Error || !parsed.isPrivateKey()) throw new Error('Could not unlock this SSH private key. Check the file and passphrase.');
+		return {privateKey, passphrase: key.passphrase};
+	};
+	const authenticationFor = async (mapping: Mapping, settings = load()) => {
+		if (mapping.authMode !== 'key') return {password: mapping.sshPassword};
+		if (!settings.sshKey) throw new Error('Configure your shared SSH key first.');
+		return keyAuthentication(settings.sshKey);
+	};
 	const progress = (siteId: string, message: string) => LocalMain.sendIPCEvent('pressable-connect-progress', siteId, message);
 	const localStartupCleanup = cleanupLocalTempDirectories()
 		.catch((error) => logger.warn('Could not complete Pressable Connect local startup cleanup.', error));
@@ -170,7 +182,7 @@ export default function (): void {
 		remoteStartupCleanup = (async () => {
 			for (const [siteId, mapping] of Object.entries(settings.mappings || {})) {
 				try {
-					await sshExec(mapping, remoteTempCleanupCommand(siteId));
+					await sshExec(mapping, remoteTempCleanupCommand(siteId), await authenticationFor(mapping));
 				} catch (error) {
 					logger.warn(`Could not clean stale Pressable Connect files for Local site ${siteId}.`, error);
 				}
@@ -183,11 +195,41 @@ export default function (): void {
 		await localStartupCleanup;
 		const settings = load();
 		cleanupSavedRemoteTempFiles(settings).catch((error) => logger.warn('Could not complete Pressable Connect remote startup cleanup.', error));
-		return { clientId: settings.credentials?.clientId || '', hasClientSecret: Boolean(settings.credentials?.clientSecret) };
+		return { clientId: settings.credentials?.clientId || '', hasClientSecret: Boolean(settings.credentials?.clientSecret), sshKeyPath: settings.sshKey?.path || '', hasSshKey: Boolean(settings.sshKey) };
 	});
 	LocalMain.addIpcAsyncListener('pressable-connect-save-credentials', async (credentials: Credentials) => {
 		await accessToken(credentials);
 		const settings = load(); settings.credentials = credentials; save(settings); return true;
+	});
+	LocalMain.addIpcAsyncListener('pressable-connect-save-key', async (key: SshKey) => {
+		const normalized = {path: key.path.trim(), passphrase: key.passphrase || ''};
+		await keyAuthentication(normalized);
+		const settings = load(); settings.sshKey = normalized; save(settings); return true;
+	});
+	LocalMain.addIpcAsyncListener('pressable-connect-link-site', async (siteId: string, remoteSiteId: number) => {
+		const settings = load();
+		if (!settings.credentials || !settings.sshKey) throw new Error('Connect the API and configure your shared SSH key first.');
+		if (!siteData.getSite(siteId)) throw new Error('Local site not found.');
+		const sites = (await api(settings.credentials, '/sites')).data as Array<{id: number; url: string}>;
+		const remote = sites.find((item) => Number(item.id) === Number(remoteSiteId));
+		if (!remote) throw new Error('This Pressable site is no longer available. Refresh the site list.');
+		const users = (await api(settings.credentials, `/sites/${remoteSiteId}/ftp`)).data as Array<{username: string}>;
+		const authentication = await keyAuthentication(settings.sshKey);
+		// Pressable does not document a key identifier in its FTP response. Verify
+		// which site username accepts the shared key without changing remote data.
+		for (const user of users) {
+			const mapping: Mapping = {remoteSiteId: remote.id, remoteUrl: remote.url, sshUsername: user.username, authMode: 'key'};
+			try { await sshExec(mapping, 'true', authentication); }
+			catch (error) {
+				if (/all configured authentication methods failed|authentication failed|permission denied/i.test(String(error))) continue;
+				throw error;
+			}
+			const latest = load();
+			if (JSON.stringify(latest.sshKey) !== JSON.stringify(settings.sshKey) || JSON.stringify(latest.credentials) !== JSON.stringify(settings.credentials)) throw new Error('Account settings changed. Select the site again.');
+			latest.mappings = latest.mappings || {}; latest.mappings[siteId] = mapping; save(latest);
+			return mapping;
+		}
+		throw new Error('No SSH user on this site accepted your shared key. Add its public key in MyPressable → Settings → SSH Keys and wait for provisioning, then select the site again.');
 	});
 	LocalMain.addIpcAsyncListener('pressable-connect-sites', async () => {
 		const credentials = load().credentials;
@@ -236,6 +278,7 @@ export default function (): void {
 				throw new Error(`Could not start the database for ${site.name}. Start the site in Local and try again.`);
 			}
 		}
+		const authentication = await authenticationFor(mapping);
 		const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'pressable-connect-'));
 		const stamp = `${siteId}-${Date.now()}`;
 		const archive = path.join(temp, `${stamp}.tar.gz`);
@@ -244,8 +287,8 @@ export default function (): void {
 		const sftp = new SftpClient();
 		try {
 			progress(siteId, `Preparing ${direction}…`);
-			await sshExec(mapping, remoteTempCleanupCommand(siteId));
-			await sftp.connect({ host: 'sftp.pressable.com', port: 22, username: mapping.sshUsername, password: mapping.sshPassword, readyTimeout: 30000 });
+			await sshExec(mapping, remoteTempCleanupCommand(siteId), await authenticationFor(mapping));
+			await sftp.connect({ host: 'sftp.pressable.com', port: 22, username: mapping.sshUsername, ...authentication, readyTimeout: 30000 });
 			if (direction === 'push') {
 				if (includeFiles) {
 					progress(siteId, 'Packing wp-content…');
@@ -271,7 +314,7 @@ export default function (): void {
 				}
 				commands.push('wp cache flush');
 				const cleanup = `rm -f ${quote(`/tmp/${stamp}.tar.gz`)} ${quote(`/tmp/${stamp}.sql`)}`;
-				await sshExec(mapping, `${commands.join(' && ')}; status=$?; ${cleanup}; exit $status`);
+				await sshExec(mapping, `${commands.join(' && ')}; status=$?; ${cleanup}; exit $status`, authentication);
 			} else {
 				progress(siteId, 'Preparing archive on Pressable…');
 				const commands: string[] = ['cd /htdocs'];
@@ -281,7 +324,7 @@ export default function (): void {
 				if (includeDatabase) {
 					commands.push(`wp db export ${quote(`/tmp/${stamp}.sql`)} --add-drop-table`);
 				}
-				await sshExec(mapping, commands.join(' && '));
+				await sshExec(mapping, commands.join(' && '), authentication);
 				if (includeFiles) {
 					progress(siteId, 'Downloading wp-content…'); await sftp.fastGet(`/tmp/${stamp}.tar.gz`, archive);
 				}
@@ -296,7 +339,7 @@ export default function (): void {
 					progress(siteId, 'Importing local database…'); await importSQLFile(site, database);
 					await wpCli.run(site, ['search-replace', remoteDomain, site.domain, '--all-tables', '--skip-columns=guid']);
 				}
-				await sshExec(mapping, `rm -f ${quote(`/tmp/${stamp}.tar.gz`)} ${quote(`/tmp/${stamp}.sql`)}`);
+				await sshExec(mapping, `rm -f ${quote(`/tmp/${stamp}.tar.gz`)} ${quote(`/tmp/${stamp}.sql`)}`, authentication);
 			}
 			progress(siteId, `${direction === 'push' ? 'Push' : 'Pull'} complete.`);
 			logger.info(`${direction} completed for Local site ${siteId} and Pressable site ${mapping.remoteSiteId}.`);
@@ -306,7 +349,7 @@ export default function (): void {
 				await sftp.end();
 			} catch (_) { /* already closed */ }
 			try {
-				await sshExec(mapping, remoteTempCleanupCommand(siteId));
+				await sshExec(mapping, remoteTempCleanupCommand(siteId), await authenticationFor(mapping));
 			} catch (error) {
 				logger.warn(`Could not clean remote Pressable Connect files for Local site ${siteId}.`, error);
 			}
